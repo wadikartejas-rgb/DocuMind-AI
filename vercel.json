@@ -1,9 +1,1 @@
-﻿{
-  "version": 2,
-  "buildCommand": "cd Frontend && npm install && npm run build",
-  "outputDirectory": "Frontend/dist",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
+{"version":2,"buildCommand":"cd Frontend && npm install && npm run build","outputDirectory":"Frontend/dist","rewrites":[{"source":"/api/(.*)","destination":"/api/index.py"},{"source":"/(.*)","destination":"/index.html"}]}
