@@ -1,0 +1,8 @@
+﻿node_modules/
+Frontend/node_modules/
+Frontend/dist/
+__pycache__/
+Backend/__pycache__/
+.env
+Backend/.env
+*.db
