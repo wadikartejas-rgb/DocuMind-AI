@@ -6,7 +6,9 @@ import {
   Plus, Send, Shield, ShieldAlert, Sparkles, Upload, X,
 } from "lucide-react";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+const API_BASE_URL = (configuredApiBase || (import.meta.env.DEV ? "http://localhost:8000" : ""))
+  .replace(/\/+$/, "");
 const suggestions = [
   "What are the payment terms?",
   "How can either party terminate?",
@@ -14,7 +16,7 @@ const suggestions = [
 ];
 
 async function api(path, options = {}) {
-  const response = await fetch(`${API_URL}${path}`, options);
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.detail || "Something went wrong. Please try again.");
@@ -56,7 +58,8 @@ function App() {
       setDocument(await response.json());
       setMessages([]);
     } catch (err) {
-      setError(`${err.message} Make sure the API is running on ${API_URL}.`);
+      const apiLocation = API_BASE_URL || "this deployment's /api routes";
+      setError(`${err.message} Check ${apiLocation}.`);
     } finally {
       setLoadingDoc(false);
     }

@@ -26,7 +26,7 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-The frontend expects the API at `http://localhost:8000` by default; set `VITE_API_URL` to override it.
+During development, the frontend defaults to `http://localhost:8000`. In production, it uses same-origin `/api` routes unless `VITE_API_BASE_URL` is set to an explicit API origin.
 
 ## API
 

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -20,6 +20,7 @@ from pypdf import PdfReader
 
 load_dotenv()
 logger = logging.getLogger("documind")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_PDF_PAGES = 500
@@ -41,6 +42,16 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def normalize_root_api_paths(request: Request, call_next):
+    path = request.scope["path"]
+    if path == "/health" or path == "/documents" or path.startswith("/documents/"):
+        normalized_path = f"/api{path}"
+        request.scope["path"] = normalized_path
+        request.scope["raw_path"] = normalized_path.encode("utf-8")
+    return await call_next(request)
 
 
 class AskRequest(BaseModel):
@@ -141,13 +152,12 @@ def _keyword_clause(chunks: list[Chunk], terms: tuple[str, ...]) -> str:
 
 
 def _gemini_clauses(chunks: list[Chunk]) -> list[dict[str, str]] | None:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key or not chunks:
+    if not GEMINI_API_KEY or not chunks:
         return None
     try:
         from google import genai
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=GEMINI_API_KEY)
         contract_text = "\n\n".join(
             f"[Page {chunk.page}]\n{chunk.text}" for chunk in chunks[:30]
         )
@@ -339,13 +349,12 @@ def _fallback_answer(question: str, chunks: list[Chunk]) -> str:
 
 
 def _gemini_answer(question: str, chunks: list[Chunk]) -> str | None:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key or not chunks:
+    if not GEMINI_API_KEY or not chunks:
         return None
     try:
         from google import genai
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=GEMINI_API_KEY)
         context = "\n\n".join(f"[Page {chunk.page}]\n{chunk.text}" for chunk in chunks)
         response = client.models.generate_content(
             model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
