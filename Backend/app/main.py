@@ -3,10 +3,11 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import os
 import re
 import uuid
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -16,8 +17,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 load_dotenv()
 logger = logging.getLogger("documind")
@@ -101,6 +100,14 @@ CLAUSE_DEFINITIONS: list[tuple[str, tuple[str, ...]]] = [
     ("Confidentiality", ("confidential", "non-public", "trade secrets")),
     ("SLA Penalties", ("availability", "service credit", "service level", "penalty")),
 ]
+
+_STOP_WORDS = frozenset(
+    "a an and are as at be been being but by can could did do does for from had has "
+    "have he her hers him his how i if in into is it its may me might more most must "
+    "my no not of on or our ours she should so than that the their theirs them then "
+    "there these they this those through to too under up us was we were what when "
+    "where which who whom why will with would you your yours".split()
+)
 
 
 def _chunks_from_pages(pages: list[tuple[int, str]]) -> list[Chunk]:
@@ -237,17 +244,64 @@ def _find_document(document_id: str) -> DocumentRecord:
     return document
 
 
+def _tokenize(text: str) -> list[str]:
+    tokens = []
+    for token in re.findall(r"[a-z0-9]+", text.lower()):
+        if token in _STOP_WORDS:
+            continue
+        if len(token) > 4 and token.endswith("ies"):
+            token = token[:-3] + "y"
+        elif len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        tokens.append(token)
+    return tokens
+
+
+def _bm25_scores(query: str, texts: list[str]) -> list[float]:
+    """Score each text against a query using BM25 with no third-party dependencies."""
+    query_terms = Counter(_tokenize(query))
+    if not query_terms or not texts:
+        return [0.0] * len(texts)
+
+    documents_tokens = [_tokenize(text) for text in texts]
+    document_frequencies: Counter[str] = Counter()
+    term_frequencies: list[Counter[str]] = []
+    for tokens in documents_tokens:
+        frequencies = Counter(tokens)
+        term_frequencies.append(frequencies)
+        document_frequencies.update(frequencies.keys())
+
+    average_length = sum(map(len, documents_tokens)) / len(documents_tokens) or 1.0
+    document_count = len(documents_tokens)
+    k1 = 1.5
+    b = 0.75
+    scores: list[float] = []
+    for tokens, frequencies in zip(documents_tokens, term_frequencies):
+        length_normalizer = k1 * (1 - b + b * len(tokens) / average_length)
+        score = 0.0
+        for term, query_frequency in query_terms.items():
+            frequency = frequencies.get(term, 0)
+            if not frequency:
+                continue
+            doc_frequency = document_frequencies[term]
+            inverse_frequency = math.log(
+                1 + (document_count - doc_frequency + 0.5) / (doc_frequency + 0.5)
+            )
+            score += (
+                query_frequency
+                * inverse_frequency
+                * frequency
+                * (k1 + 1)
+                / (frequency + length_normalizer)
+            )
+        scores.append(score)
+    return scores
+
+
 def _retrieve(document: DocumentRecord, question: str, limit: int = 4) -> list[Chunk]:
     if not document.chunks:
         return []
-    corpus = [chunk.text for chunk in document.chunks]
-    try:
-        matrix = TfidfVectorizer(stop_words="english", ngram_range=(1, 2)).fit_transform(
-            [*corpus, question]
-        )
-    except ValueError:
-        return []
-    scores = cosine_similarity(matrix[-1], matrix[:-1]).flatten()
+    scores = _bm25_scores(question, [chunk.text for chunk in document.chunks])
     ranked = sorted(range(len(scores)), key=lambda index: scores[index], reverse=True)
     relevant = [index for index in ranked if scores[index] > 0][:limit]
     return [document.chunks[index] for index in relevant]
@@ -265,10 +319,7 @@ def _fallback_answer(question: str, chunks: list[Chunk]) -> str:
             candidates.append((sentence, chunk.page))
     if not candidates:
         return "I couldn't find a direct answer in the retrieved passages. Try a more specific question about a clause or obligation."
-    matrix = TfidfVectorizer(stop_words="english", ngram_range=(1, 2)).fit_transform(
-        [sentence for sentence, _ in candidates] + [question]
-    )
-    scores = cosine_similarity(matrix[-1], matrix[:-1]).flatten()
+    scores = _bm25_scores(question, [sentence for sentence, _ in candidates])
     normalized_question = question.lower()
     asks_payment_timing = (
         any(term in normalized_question for term in ("pay", "payment", "invoice", "fee"))

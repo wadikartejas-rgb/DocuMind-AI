@@ -15,7 +15,7 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Set `GEMINI_API_KEY` in `Backend/.env` to enable Gemini-generated answers. Without a key, local TF-IDF retrieval and deterministic answer generation remain available.
+Set `GEMINI_API_KEY` in `Backend/.env` to enable Gemini-generated answers. Without a key, local pure-Python BM25 retrieval and deterministic answer generation remain available.
 
 ### Frontend
 
